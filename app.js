@@ -8,7 +8,7 @@ const CONFIG = {
   email: "info.wimdad@gmail.com",
   linkedin: "https://www.linkedin.com/in/waquar-imdad-619b9b62/",   // empty hides the links
   github: "https://github.com/Waquarimdad",
-  cv: "Waquar-Imdad-CV.pdf",            // drop the PDF next to index.html
+  cv: "Waquar-Imdad-CV.pdf?v=20261130",            // drop the PDF next to index.html
 };
 
 const $ = (s, el = document) => el.querySelector(s);
