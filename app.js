@@ -191,6 +191,22 @@ function md(src) {
    Diagrams (inline SVG, themed by CSS variables)
    ========================================================== */
 const FIGS = {
+  breaker: {
+    cap: "Closed: calls flow and results are counted. Open: calls fail fast without touching the dependency. Half-open: a few trial calls decide whether to close again or reopen.",
+    svg: () => {
+      const st = (x, cls, name, sub1, sub2) => `<rect class="${cls}" x="${x}" y="70" width="150" height="86" rx="14"/><text class="d-t" x="${x + 75}" y="100" text-anchor="middle">${name}</text><text class="d-s" x="${x + 75}" y="122" text-anchor="middle">${sub1}</text><text class="d-s" x="${x + 75}" y="138" text-anchor="middle">${sub2}</text>`;
+      const arrow = (d, tip, label, lx, ly, color) => `<path class="d-line" d="${d}" style="stroke:${color}"/><path class="d-line" d="${tip}" style="stroke:${color}"/><text class="d-s" x="${lx}" y="${ly}" text-anchor="middle" style="fill:${color}">${label}</text>`;
+      return `<svg viewBox="0 0 640 268" role="img" aria-label="Circuit breaker states: closed, open, half-open">
+        ${st(20, "d-good", "CLOSED", "calls go through", "failures counted")}
+        ${st(245, "d-hot", "OPEN", "calls rejected fast", "dependency rests")}
+        ${st(470, "d-box", "HALF-OPEN", "a few trial calls", "decide what's next")}
+        ${arrow("M170 95 L243 95", "M235 90 L243 95 L235 100", "failure or slow rate ≥ 50%", 207, 60, "var(--accent)")}
+        ${arrow("M395 95 L468 95", "M460 90 L468 95 L460 100", "after 10s wait", 432, 60, "var(--ink-3)")}
+        ${arrow("M545 158 C 545 252, 95 252, 95 160", "M90 168 L95 158 L100 168", "trial calls succeed → close", 320, 255, "var(--ok)")}
+        ${arrow("M500 156 C 470 196, 360 196, 330 158", "M326 168 L330 158 L338 165", "trial calls fail → reopen", 415, 199, "var(--accent)")}
+      </svg>`;
+    },
+  },
   pool: {
     cap: "Left: a huge pool pushes the queue into Postgres, where queries fight over 4 cores. Right: a small pool keeps a cheap queue in the app and the database runs at full speed.",
     svg: () => {

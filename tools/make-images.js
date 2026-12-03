@@ -35,6 +35,12 @@ function motif(slug, x0, y0) {
     d.push("-stroke", PAPER, "-strokewidth", "10"); L(`arc ${x0 + 90},${y0 + 30} ${x0 + 210},${y0 + 170} 180,360`); L(`line ${x0 + 90},${y0 + 100} ${x0 + 90},${y0 + 130}`); L(`line ${x0 + 210},${y0 + 100} ${x0 + 210},${y0 + 130}`);
     d.push("-stroke", "none", "-fill", ACC); L(`roundrectangle ${x0 + 60},${y0 + 130} ${x0 + 240},${y0 + 270} 16,16`);
     d.push("-font", MONO_B, "-pointsize", "34", "-fill", INK, "-annotate", `+${x0 + 112}+${y0 + 213}`, "#34");
+  } else if (slug.startsWith("timeouts-retries")) {
+    d.push("-stroke", PAPER, "-strokewidth", "5", "-fill", "none", "-draw", `line ${x0},${y0 + 170} ${x0 + 90},${y0 + 170}`, "-draw", `line ${x0 + 210},${y0 + 170} ${x0 + 300},${y0 + 170}`);
+    d.push("-stroke", ACC, "-strokewidth", "8", "-draw", `line ${x0 + 100},${y0 + 170} ${x0 + 190},${y0 + 95}`);
+    d.push("-stroke", "none", "-fill", PAPER, "-draw", `circle ${x0 + 100},${y0 + 170} ${x0 + 112},${y0 + 170}`, "-draw", `circle ${x0 + 205},${y0 + 170} ${x0 + 217},${y0 + 170}`);
+    d.push("-stroke", DIM, "-strokewidth", "3", "-fill", "none", "-draw", `circle ${x0 + 150},${y0 + 255} ${x0 + 150},${y0 + 225}`, "-draw", `line ${x0 + 150},${y0 + 255} ${x0 + 150},${y0 + 235}`, "-draw", `line ${x0 + 150},${y0 + 255} ${x0 + 165},${y0 + 255}`);
+    d.push("-stroke", "none", "-fill", OK); for (let i = 0; i < 3; i++) d.push("-draw", `circle ${x0 + 20 + i * 26},${y0 + 60} ${x0 + 27 + i * 26},${y0 + 60}`);
   } else if (slug.startsWith("hikaricp")) {
     d.push("-stroke", PAPER, "-strokewidth", "4", "-fill", "none", "-draw", `ellipse ${x0 + 220},${y0 + 70} 60,18 0,360`, "-draw", `line ${x0 + 160},${y0 + 70} ${x0 + 160},${y0 + 230}`, "-draw", `line ${x0 + 280},${y0 + 70} ${x0 + 280},${y0 + 230}`, "-draw", `ellipse ${x0 + 220},${y0 + 230} 60,18 0,180`);
     d.push("-stroke", "none");

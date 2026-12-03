@@ -9,6 +9,160 @@
    ========================================================== */
 window.POSTS = [
 {
+  slug: "timeouts-retries-circuit-breakers-spring-boot",
+  title: "One slow dependency shouldn't take you down: timeouts, retries and circuit breakers in Spring Boot",
+  dek: "A downstream service doesn't have to be down to hurt you. Slow is worse. Here's how timeouts, retries and a circuit breaker fit together so one bad dependency stays one bad dependency.",
+  date: "2026-12-03",
+  tags: ["resilience", "spring-boot", "microservices", "performance"],
+  body: `
+> !tldr Every remote call needs a **timeout**, and it should be shorter than the caller's own deadline. **Retry** only failures that are likely to be temporary, only for idempotent operations, with capped attempts and jittered backoff. Put a **circuit breaker** around the dependency so that when it's clearly failing or slow, you stop calling it and fail fast instead of piling up threads. In Spring Boot, Resilience4j gives you all three, but the defaults and the order they wrap each other matter.
+
+## Slow is worse than down
+
+When a dependency is down, calls fail in milliseconds with "connection refused". Your service returns an error, frees the thread and moves on. That's unpleasant but cheap.
+
+When a dependency is *slow*, every call to it holds a request thread, maybe a database connection, and memory while it waits. If requests keep arriving faster than they finish, Tomcat's thread pool fills up, and now requests that never touch that dependency also wait. A health endpoint that can't get a thread starts failing, the orchestrator restarts the pod, and the remaining pods get even more load. One slow service has become your outage.
+
+The three tools below each handle a different part of this:
+
+| Tool | Answers the question |
+|---|---|
+| Timeout | How long am I willing to wait for one call? |
+| Retry | Is this failure worth trying again? |
+| Circuit breaker | Should I even try right now? |
+
+## 1. Timeouts on every remote call
+
+Plenty of HTTP clients will wait far longer than any user will. A missing read timeout is how a slow dependency turns into exhausted threads, so set both timeouts explicitly on every client:
+
+~~~java
+@Bean
+RestClient paymentsClient(RestClient.Builder builder) {
+    var factory = new SimpleClientHttpRequestFactory();
+    factory.setConnectTimeout(Duration.ofMillis(500));  // TCP connect
+    factory.setReadTimeout(Duration.ofSeconds(2));       // waiting for the response
+    return builder
+            .baseUrl("https://payments.internal")
+            .requestFactory(factory)
+            .build();
+}
+~~~
+
+Pick the numbers from the dependency's real latency, not from a guess: a little above its p99 is a reasonable start. Then check the **budget**. If your own API promises an answer within 3 seconds, a 2-second read timeout retried three times can't fit. The timeout per attempt, multiplied by the attempts, plus the backoff between them, has to stay under the caller's deadline.
+
+> !note Database calls need the same treatment. A short HikariCP \`connectionTimeout\` and a statement timeout on long queries stop the database from becoming the thing you wait on forever.
+
+## 2. Retries, carefully
+
+A retry is a bet that the next attempt will behave differently. That's a good bet for a dropped connection, a 503 from an instance that's restarting, or a timeout on a busy moment. It's a bad bet for a 400, a validation error or a 404: those will fail the same way every time.
+
+Two rules before you retry anything:
+
+1. **Only retry idempotent operations.** A timed-out \`POST /payments\` may have succeeded on the other side. Retrying it without an idempotency key can charge someone twice. (I wrote about [idempotency keys](#/blog/idempotency-keys-pay-once) separately.)
+2. **Cap the attempts and add jitter.** Exponential backoff spreads retries out over time; jitter stops thousands of clients from retrying at the same instant.
+
+The multiplication is what bites. If an edge service, a middle service and a backend service each retry 3 times, one user request can become 3 × 3 × 3 = **27** calls on the bottom service, exactly when it's struggling. Retry at one layer, usually the one closest to the user or the one that knows the operation is safe, and let the others fail fast.
+
+## 3. Circuit breakers
+
+A circuit breaker watches the results of recent calls. When too many of them fail, or are too slow, it **opens**: calls are rejected immediately without touching the dependency. After a wait, it goes **half-open** and lets a few trial calls through. If they succeed, it **closes** again; if not, it opens for another round.
+
+:::fig breaker
+
+This does two useful things. Your service stops spending threads on calls that are very likely to fail, and the struggling dependency gets breathing room to recover instead of a steady stream of traffic it can't serve.
+
+## Wiring it up with Resilience4j
+
+Add \`resilience4j-spring-boot3\` along with \`spring-boot-starter-aop\`, then configure one instance per dependency:
+
+~~~yaml
+resilience4j:
+  circuitbreaker:
+    instances:
+      payments:
+        sliding-window-type: COUNT_BASED
+        sliding-window-size: 20
+        minimum-number-of-calls: 10
+        failure-rate-threshold: 50          # % failed calls that opens the breaker
+        slow-call-duration-threshold: 2s
+        slow-call-rate-threshold: 50        # % slow calls that also opens it
+        wait-duration-in-open-state: 10s
+        permitted-number-of-calls-in-half-open-state: 3
+  retry:
+    instances:
+      payments:
+        max-attempts: 3                     # includes the first call
+        wait-duration: 200ms
+        enable-exponential-backoff: true
+        exponential-backoff-multiplier: 2
+        enable-randomized-wait: true
+        retry-exceptions:
+          - org.springframework.web.client.ResourceAccessException
+          - org.springframework.web.client.HttpServerErrorException
+        ignore-exceptions:
+          - io.github.resilience4j.circuitbreaker.CallNotPermittedException
+~~~
+
+~~~java
+@Service
+class PaymentStatusClient {
+
+    private final RestClient payments;
+
+    PaymentStatusClient(RestClient paymentsClient) {
+        this.payments = paymentsClient;
+    }
+
+    @Retry(name = "payments")
+    @CircuitBreaker(name = "payments", fallbackMethod = "statusUnknown")
+    PaymentStatus status(String paymentId) {
+        return payments.get()
+                .uri("/payments/{id}/status", paymentId)
+                .retrieve()
+                .body(PaymentStatus.class);
+    }
+
+    private PaymentStatus statusUnknown(String paymentId, Throwable cause) {
+        return PaymentStatus.unknown(paymentId);  // caller shows "pending", checks again later
+    }
+}
+~~~
+
+A few details that are easy to get wrong:
+
+- **Order.** By default Resilience4j puts Retry on the outside and the circuit breaker inside it, so each attempt is recorded by the breaker. That's usually what you want. When the breaker is open it throws \`CallNotPermittedException\`, and retrying that is pointless, which is why it's in \`ignore-exceptions\`.
+- **What counts as a failure.** By default any exception counts. A 404 for a payment that doesn't exist isn't a sign the service is unhealthy, so either don't throw for it or add it to the breaker's ignored exceptions. Otherwise a burst of bad IDs can open the breaker on a healthy service.
+- **\`minimum-number-of-calls\`.** Without it, two failures out of the first three calls after a deploy would be a 66% failure rate. Make the breaker wait for enough calls to mean something.
+- **Annotations need a proxy.** Like \`@Transactional\`, these only work when the method is called through the Spring bean, not from another method in the same class.
+
+## Fallbacks: be honest
+
+A fallback is what you return when the call fails or the breaker is open. Good fallbacks are honest about what they know: a cached value with its age, a "pending" status the client can poll, a feature hidden from the page, or a clear 503 with \`Retry-After\` so callers back off.
+
+Bad fallbacks hide the failure: returning an empty list that the caller reads as "no orders", or a default price. If the true answer matters, failing loudly beats being quietly wrong.
+
+## What to watch
+
+Resilience4j publishes Micrometer metrics, so these show up next to your other dashboards:
+
+- \`resilience4j.circuitbreaker.state\`: alert when a breaker stays open, since that means a dependency is unhealthy right now.
+- \`resilience4j.circuitbreaker.calls\` by kind (successful, failed, slow, not permitted): a rise in *not permitted* is the breaker doing its job.
+- \`resilience4j.retry.calls\`: a jump in "successful with retry" is an early warning before anything actually fails.
+- Client latency per dependency, so the timeouts and \`slow-call-duration-threshold\` stay tied to real numbers.
+
+## Checklist
+
+- Set connect and read timeouts on every HTTP client and database pool, and make them fit the caller's deadline.
+- Retry only temporary failures and only idempotent operations, with capped attempts and jittered backoff.
+- Retry at one layer, not every layer.
+- Put a circuit breaker around each dependency, counting slow calls as well as errors.
+- Don't retry \`CallNotPermittedException\`, and don't let client errors such as 404s open the breaker.
+- Use fallbacks that are honest about what they don't know.
+- Alert on open breakers and watch the "successful with retry" rate.
+`
+},
+
+{
   slug: "hikaricp-connection-pool-sizing",
   title: "More connections, slower service: sizing HikariCP and Postgres for Spring Boot",
   dek: "When an API slows down under load, the first instinct is a bigger connection pool. It's usually the wrong move, and the math for why fits on a napkin.",
