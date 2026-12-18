@@ -35,6 +35,13 @@ function motif(slug, x0, y0) {
     d.push("-stroke", PAPER, "-strokewidth", "10"); L(`arc ${x0 + 90},${y0 + 30} ${x0 + 210},${y0 + 170} 180,360`); L(`line ${x0 + 90},${y0 + 100} ${x0 + 90},${y0 + 130}`); L(`line ${x0 + 210},${y0 + 100} ${x0 + 210},${y0 + 130}`);
     d.push("-stroke", "none", "-fill", ACC); L(`roundrectangle ${x0 + 60},${y0 + 130} ${x0 + 240},${y0 + 270} 16,16`);
     d.push("-font", MONO_B, "-pointsize", "34", "-fill", INK, "-annotate", `+${x0 + 112}+${y0 + 213}`, "#34");
+  } else if (slug.startsWith("zero-downtime-schema")) {
+    // two table columns: old (dim, dashed out) and new (green), with an arrow between
+    d.push("-stroke", DIM, "-strokewidth", "4", "-fill", "none", "-draw", `roundrectangle ${x0 + 10},${y0 + 50} ${x0 + 110},${y0 + 250} 10,10`);
+    for (let i = 0; i < 4; i++) d.push("-draw", `line ${x0 + 25},${y0 + 95 + i * 40} ${x0 + 95},${y0 + 95 + i * 40}`);
+    d.push("-stroke", OK, "-draw", `roundrectangle ${x0 + 190},${y0 + 50} ${x0 + 290},${y0 + 250} 10,10`);
+    d.push("-stroke", PAPER); for (let i = 0; i < 4; i++) d.push("-draw", `line ${x0 + 205},${y0 + 95 + i * 40} ${x0 + 275},${y0 + 95 + i * 40}`);
+    d.push("-stroke", ACC, "-strokewidth", "5", "-draw", `line ${x0 + 120},${y0 + 150} ${x0 + 178},${y0 + 150}`, "-draw", `line ${x0 + 166},${y0 + 140} ${x0 + 180},${y0 + 150}`, "-draw", `line ${x0 + 166},${y0 + 160} ${x0 + 180},${y0 + 150}`);
   } else if (slug.startsWith("timeouts-retries")) {
     d.push("-stroke", PAPER, "-strokewidth", "5", "-fill", "none", "-draw", `line ${x0},${y0 + 170} ${x0 + 90},${y0 + 170}`, "-draw", `line ${x0 + 210},${y0 + 170} ${x0 + 300},${y0 + 170}`);
     d.push("-stroke", ACC, "-strokewidth", "8", "-draw", `line ${x0 + 100},${y0 + 170} ${x0 + 190},${y0 + 95}`);

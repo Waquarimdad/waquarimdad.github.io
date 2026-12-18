@@ -191,6 +191,31 @@ function md(src) {
    Diagrams (inline SVG, themed by CSS variables)
    ========================================================== */
 const FIGS = {
+  expand: {
+    cap: "Each release keeps the schema compatible with the version before it. The old column only goes away once nothing running, or anything you might roll back to, still uses it.",
+    svg: () => {
+      const W = 112, G = 14;
+      const step = (i, cls, name, schema1, schema2, app) => {
+        const x = 8 + i * (W + G);
+        return `<rect class="${cls}" x="${x}" y="40" width="${W}" height="96" rx="12"/>
+          <text class="d-t" x="${x + W / 2}" y="66" text-anchor="middle">${name}</text>
+          <text class="d-s" x="${x + W / 2}" y="90" text-anchor="middle">${schema1}</text>
+          <text class="d-s" x="${x + W / 2}" y="108" text-anchor="middle">${schema2}</text>
+          <rect class="d-box" x="${x + 2}" y="156" width="${W - 4}" height="40" rx="8"/>
+          <text class="d-s" x="${x + W / 2}" y="181" text-anchor="middle">${app}</text>
+          ${i < 4 ? `<path class="d-line" d="M${x + W + 2} 88 L${x + W + G - 2} 88"/><path class="d-line" d="M${x + W + G - 8} 83 L${x + W + G - 2} 88 L${x + W + G - 8} 93"/>` : ""}`;
+      };
+      return `<svg viewBox="0 0 640 230" role="img" aria-label="Expand, migrate, enforce, switch, contract">
+        <text class="d-s" x="8" y="24">SCHEMA</text>
+        ${step(0, "d-box", "1. Expand", "+ customer_id", "(nullable)", "v1: old only")}
+        ${step(1, "d-box", "2. Migrate", "dual write", "+ backfill", "v2: writes both")}
+        ${step(2, "d-good", "3. Enforce", "NOT NULL,", "index, FK", "v2: writes both")}
+        ${step(3, "d-good", "4. Switch", "both columns", "still there", "v3: new only")}
+        ${step(4, "d-hot", "5. Contract", "− cust_ref", "(dropped)", "v3: new only")}
+        <text class="d-s" x="8" y="220">APP VERSION RUNNING</text>
+      </svg>`;
+    },
+  },
   breaker: {
     cap: "Closed: calls flow and results are counted. Open: calls fail fast without touching the dependency. Half-open: a few trial calls decide whether to close again or reopen.",
     svg: () => {

@@ -9,6 +9,163 @@
    ========================================================== */
 window.POSTS = [
 {
+  slug: "zero-downtime-schema-changes-postgres",
+  title: "Changing a Postgres schema without downtime: expand, migrate, contract",
+  dek: "A rolling deploy means old and new versions of your app share one database for a while. Here's how to rename columns, add NOT NULL and build indexes in Postgres without locking the table or breaking the pods that haven't updated yet.",
+  date: "2026-12-18",
+  tags: ["postgres", "spring-boot", "kubernetes", "databases"],
+  body: `
+> !tldr During a rolling deploy, the old and new versions of your service run against the same database at the same time, so every migration has to work with **both**. Never rename or drop in one step: **expand** (add the new thing), **migrate** (dual-write, backfill), then **contract** (remove the old thing) in a later release. In Postgres, set a \`lock_timeout\` so a migration can't freeze the table while it waits, build indexes \`CONCURRENTLY\`, and add constraints as \`NOT VALID\` first, then validate them.
+
+## The problem: two versions, one database
+
+In a [rolling deploy on Kubernetes](#/blog/zero-downtime-deploys-spring-boot-kubernetes), new pods start while old pods are still serving traffic. With Flyway or Liquibase running at startup, the first new pod migrates the schema, and the old pods keep running against the *migrated* schema until they're replaced. If you roll back, the old version runs against the new schema again.
+
+So a migration that only the new code understands breaks the old code mid-deploy. Renaming \`cust_ref\` to \`customer_id\` in one migration means every old pod starts failing with \`column "cust_ref" does not exist\` the moment the rename commits.
+
+The fix isn't a clever migration. It's splitting one change into several releases.
+
+## Expand, migrate, contract
+
+:::fig expand
+
+Take the rename as the example: \`orders.cust_ref\` should become \`orders.customer_id\`.
+
+1. **Expand.** Add \`customer_id\` as a nullable column. Nothing reads it yet, so old code doesn't care.
+2. **Migrate.** Release a version that writes **both** columns and reads \`customer_id\`, falling back to \`cust_ref\` when it's null. Then backfill the old rows.
+3. **Enforce.** Once every row has a value, add \`NOT NULL\` and any index or foreign key the new column needs.
+4. **Switch.** Release a version that reads and writes only \`customer_id\`.
+5. **Contract.** In a later release, once you're sure you won't roll back to a version that still uses \`cust_ref\`, drop it.
+
+At every step, the version that's running and the version before it both work against the schema. That's the whole rule. It takes more releases, but each one is boring, and boring is what you want from a schema change.
+
+## Locks: the part that actually takes you down
+
+Most \`ALTER TABLE\` forms need an \`ACCESS EXCLUSIVE\` lock on the table, even the ones that finish in a millisecond. Taking the lock is the dangerous bit, not holding it.
+
+If a long-running query or an idle-in-transaction session holds any lock on \`orders\`, your \`ALTER TABLE\` waits for it. While it waits, **every new query on \`orders\` queues behind the \`ALTER\`**, including simple \`SELECT\`s. A "1 ms" migration that waits 40 seconds for a slow report becomes a 40-second outage for that table.
+
+Two settings prevent this:
+
+~~~yaml
+spring:
+  flyway:
+    init-sqls: SET lock_timeout = '5s'
+~~~
+
+With a \`lock_timeout\`, the migration gives up after 5 seconds instead of queueing traffic behind it. The deploy fails and you retry it at a quieter moment, which is a much better outcome than a frozen table. Also make sure \`idle_in_transaction_session_timeout\` is set on the database, so a forgotten open transaction can't block migrations forever.
+
+## What's safe in Postgres, and what isn't
+
+| Change | What happens | Safe way |
+|---|---|---|
+| Add a nullable column | Metadata only, instant | Fine as is |
+| Add a column with a constant default | Instant since Postgres 11 | Fine as is. A volatile default like \`gen_random_uuid()\` rewrites the table |
+| \`SET NOT NULL\` | Scans the whole table under an exclusive lock | Add a \`CHECK ... NOT VALID\`, validate it, then \`SET NOT NULL\` |
+| Create an index | Plain \`CREATE INDEX\` blocks writes | \`CREATE INDEX CONCURRENTLY\` |
+| Add a foreign key | Validates every row while blocking writes | \`NOT VALID\`, then \`VALIDATE CONSTRAINT\` |
+| Change a column type (e.g. \`int\` to \`bigint\`) | Usually rewrites the table | Expand/contract with a new column |
+| Rename or drop a column | Instant, but breaks running code | Expand/contract |
+
+## The migrations, step by step
+
+**Expand:** a nullable column is a metadata change.
+
+~~~sql
+-- V12__add_orders_customer_id.sql
+ALTER TABLE orders ADD COLUMN customer_id bigint;
+~~~
+
+**Backfill in batches.** One \`UPDATE\` over millions of rows holds row locks for its whole run, bloats the table and can lag replicas. Do it in chunks, from a job or a script, not in the startup migration:
+
+~~~sql
+UPDATE orders
+SET    customer_id = cust_ref
+WHERE  id >= :from AND id < :to
+  AND  customer_id IS NULL;
+~~~
+
+Run it in ranges of a few thousand ids, commit after each, and pause between batches if replicas fall behind. Because the new code already writes both columns, rows created during the backfill are covered.
+
+**Enforce NOT NULL without a long lock.** \`SET NOT NULL\` normally scans the table while holding \`ACCESS EXCLUSIVE\`. Since Postgres 12 it can skip the scan if a valid \`CHECK\` constraint already proves there are no nulls:
+
+~~~sql
+-- V13__orders_customer_id_not_null.sql
+ALTER TABLE orders
+  ADD CONSTRAINT orders_customer_id_not_null
+  CHECK (customer_id IS NOT NULL) NOT VALID;          -- brief lock, no scan
+
+ALTER TABLE orders
+  VALIDATE CONSTRAINT orders_customer_id_not_null;    -- scans, but reads and writes continue
+
+ALTER TABLE orders ALTER COLUMN customer_id SET NOT NULL;  -- uses the check, no scan
+ALTER TABLE orders DROP CONSTRAINT orders_customer_id_not_null;
+~~~
+
+Foreign keys work the same way: \`ADD CONSTRAINT ... FOREIGN KEY ... NOT VALID\`, then \`VALIDATE CONSTRAINT\` in a later statement.
+
+**Index concurrently, in its own migration.**
+
+~~~sql
+-- V14__index_orders_customer_id.sql
+CREATE INDEX CONCURRENTLY IF NOT EXISTS idx_orders_customer_id
+  ON orders (customer_id);
+~~~
+
+\`CREATE INDEX CONCURRENTLY\` can't run inside a transaction. Flyway recognises it on Postgres and runs that migration outside one, but it won't mix it with transactional statements in the same file, so keep it alone. If it fails partway, it leaves an \`INVALID\` index behind: drop it and run it again.
+
+**Contract, a release later.**
+
+~~~sql
+-- V15__drop_orders_cust_ref.sql
+ALTER TABLE orders DROP COLUMN cust_ref;
+~~~
+
+## The application side
+
+The code changes matter as much as the SQL. During the migrate phase, the entity carries both columns:
+
+~~~java
+@Entity
+@Table(name = "orders")
+class Order {
+    @Id Long id;
+
+    @Column(name = "cust_ref")
+    Long custRef;          // old column, still written for old pods
+
+    @Column(name = "customer_id")
+    Long customerId;       // new column
+
+    Long customerId() {
+        return customerId != null ? customerId : custRef;   // fallback until backfill is done
+    }
+
+    void assignCustomer(Long id) {
+        this.customerId = id;
+        this.custRef = id; // dual write, removed in the "switch" release
+    }
+}
+~~~
+
+A few things that bite:
+
+- **Hibernate \`ddl-auto\`.** Keep \`spring.jpa.hibernate.ddl-auto=validate\` or \`none\` in production. Hibernate must never change the schema on its own during a rolling deploy.
+- **Several pods migrating at once.** Flyway takes a Postgres advisory lock, so only one pod runs migrations while the others wait. A long migration therefore delays every new pod's startup, and slow startups can trip readiness or liveness probes. Keep startup migrations short and run backfills separately.
+- **Rollback is a release, not a down-migration.** With expand/contract you roll back by redeploying the previous version, which still works because the schema supports both. That's much safer than a down-script that drops a column full of new data.
+
+## Checklist
+
+- Every migration works with both the current and the previous app version.
+- Rename, retype or drop in separate releases: expand, migrate, switch, contract.
+- Set \`lock_timeout\` for migrations and \`idle_in_transaction_session_timeout\` on the database.
+- Backfill in small committed batches, outside startup migrations.
+- Use \`CREATE INDEX CONCURRENTLY\` in its own migration, and drop any \`INVALID\` index left by a failure.
+- Add \`NOT NULL\` and foreign keys via \`NOT VALID\` plus \`VALIDATE CONSTRAINT\`.
+- Keep Hibernate's \`ddl-auto\` at \`validate\` or \`none\` in production.
+`
+},
+{
   slug: "timeouts-retries-circuit-breakers-spring-boot",
   title: "One slow dependency shouldn't take you down: timeouts, retries and circuit breakers in Spring Boot",
   dek: "A downstream service doesn't have to be down to hurt you. Slow is worse. Here's how timeouts, retries and a circuit breaker fit together so one bad dependency stays one bad dependency.",
