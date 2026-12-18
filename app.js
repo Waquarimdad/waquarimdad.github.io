@@ -66,6 +66,66 @@ const WORK = [
   },
 ];
 
+// Shipped side projects: each one links to running code or a live demo.
+const GH = "https://github.com/Waquarimdad";
+const PROJECTS = [
+  {
+    name: "Live demos", kind: "Interactive · runs in the browser",
+    title: "Crash a dual write, drain a token bucket",
+    summary: "Two interactive simulators built into my articles, so the failure modes can be seen rather than described.",
+    points: [
+      "Dual write vs transactional outbox: crash the service between the DB commit and the Kafka publish, and watch events go missing",
+      "Token bucket rate limiter: send bursts, tune capacity and refill rate, and see which requests get a 429",
+    ],
+    stack: ["JavaScript", "Kafka outbox", "Rate limiting"],
+    links: [["Outbox demo", "#/blog/transactional-outbox-kafka-spring-boot"], ["Rate limiter demo", "#/blog/rate-limiting-redis-token-bucket"]],
+  },
+  {
+    name: "This site", kind: "Portfolio · open source",
+    title: "waquarimdad.github.io",
+    summary: "A single-page app in plain JavaScript with no framework: hash routing, a Markdown renderer with syntax highlighting, interactive SVG diagrams, search, dark mode, generated cover images and per-article link-preview pages.",
+    points: ["Deployed on GitHub Pages", "Tooling in Node scripts and ImageMagick"],
+    stack: ["JavaScript", "HTML/CSS", "Node.js", "GitHub Pages"],
+    links: [["Source code", `${GH}/waquarimdad.github.io`]],
+  },
+  {
+    name: "distkv", kind: "Distributed systems · Go",
+    title: "Dynamo-style distributed key-value store",
+    summary: "A replicated key-value store built from scratch: any node can coordinate a request, data is spread with consistent hashing, and writes survive crashes through a write-ahead log.",
+    points: [
+      "Consistent hashing with 128 virtual nodes per node: removing 1 of 5 nodes moves 21% of keys (ideal 20%)",
+      "Tunable N/R/W quorums (default 3/2/2), parallel replica calls with timeouts, read repair, tombstones",
+      "Load test on 3 local nodes: ~25,000 ops/s, p99 2.8 ms, zero errors with one node killed mid-run",
+    ],
+    stack: ["Go", "Consistent hashing", "Quorum replication", "WAL"],
+    links: [["Source code", `${GH}/distkv`]],
+  },
+  {
+    name: "spring-security-with-jwt", kind: "Security",
+    title: "Stateless JWT authentication with Spring Security",
+    summary: "Login issues a signed JWT, and a custom filter validates it on every request, so the API keeps no server-side session.",
+    points: ["Custom JwtFilter and JwtService wired into the Spring Security filter chain", "User details loaded from the database through a custom UserDetailsService"],
+    stack: ["Java", "Spring Security", "JWT", "Spring Data JPA"],
+    links: [["Source code", `${GH}/spring-security-with-jwt`]],
+  },
+  {
+    name: "etl-flow-ai", kind: "Spring AI · RAG",
+    title: "ETL pipeline into a vector store for RAG",
+    summary: "A Spring Boot service that reads source data, transforms it into documents, stores the embeddings in a MariaDB vector store and answers questions over them with Spring AI.",
+    points: ["Separate reader, transformer and vector-store layers with unit tests for each", "Runs locally with Docker Compose"],
+    stack: ["Java", "Spring Boot", "Spring AI", "MariaDB Vector", "Docker"],
+    links: [["Source code", `${GH}/etl-flow-ai`]],
+  },
+  {
+    name: "order-batch-processing", kind: "Kafka · concurrency",
+    title: "Batch processing with Kafka and parallel workers",
+    summary: "Processes product records and publishes them to Kafka, comparing a sequential implementation with a multithreaded one.",
+    points: ["Two service versions side by side to compare sequential and parallel processing", "REST endpoints to reset the data and trigger each approach"],
+    stack: ["Java", "Spring Boot", "Kafka", "Multithreading"],
+    links: [["Source code", `${GH}/order-batch-processing`]],
+  },
+];
+
 const PRINCIPLES = [
   ["Assume the retry", "Every call can happen twice — clients, load balancers and Kafka all retry. I design so the second call is boring."],
   ["Make failure a state", "Timeouts, partial success and “unknown” are modelled explicitly, reconciled later, and never guessed at."],
@@ -703,9 +763,27 @@ function viewHome() {
     </div>
   </section>
 
+  <section class="section wrap" id="projects">
+    <div class="section-head reveal">
+      <div><div class="eyebrow">02 — Projects</div><h2 class="h2">Things I’ve <em>shipped</em></h2></div>
+      <p class="lede">Side projects with code you can read and demos you can run.</p>
+    </div>
+    <div class="projects">
+      ${PROJECTS.map((p) => `
+      <article class="proj reveal">
+        <div class="case-meta">${esc(p.kind)}</div>
+        <h3>${esc(p.title)}</h3>
+        <p>${esc(p.summary)}</p>
+        <ul>${p.points.map((x) => `<li>${esc(x)}</li>`).join("")}</ul>
+        <div class="tags">${p.stack.map((s) => `<span class="chip">${esc(s)}</span>`).join("")}</div>
+        <div class="proj-links">${p.links.map(([label, href]) => `<a class="btn btn-ghost" href="${href}"${href.startsWith("http") ? ' target="_blank" rel="noopener"' : ""}>${esc(label)} ${ICON.right}</a>`).join("")}</div>
+      </article>`).join("")}
+    </div>
+  </section>
+
   <section class="section wrap" id="writing">
     <div class="section-head reveal">
-      <div><div class="eyebrow">02 — Writing</div><h2 class="h2">Field <em>notes</em></h2></div>
+      <div><div class="eyebrow">03 — Writing</div><h2 class="h2">Field <em>notes</em></h2></div>
       <a class="btn btn-ghost" href="#/blog">All articles ${ICON.right}</a>
     </div>
     <a class="feat reveal" href="#/blog/${feat.slug}">
@@ -734,7 +812,7 @@ function viewHome() {
   <section class="section wrap" id="experience">
     <div class="xp">
       <div class="xp-side reveal">
-        <div class="eyebrow">03 — Experience</div>
+        <div class="eyebrow">04 — Experience</div>
         <h2 class="h2">The <em>path</em></h2>
         <p class="lede" style="margin-top:18px">From healthcare to fintech to railways — each step raised the stakes on correctness and scale.</p>
         <div class="cta"><a class="btn btn-ghost" href="${CONFIG.cv}" download>${ICON.down} Full CV</a></div>
@@ -755,14 +833,14 @@ function viewHome() {
   </section>
 
   <section class="section wrap" id="principles">
-    <div class="section-head reveal"><div><div class="eyebrow">04 — How I work</div><h2 class="h2">Three <em>habits</em></h2></div></div>
+    <div class="section-head reveal"><div><div class="eyebrow">05 — How I work</div><h2 class="h2">Three <em>habits</em></h2></div></div>
     <div class="principles">
       ${PRINCIPLES.map(([t, d], i) => `<div class="pr reveal"><div class="n">0${i + 1}</div><h3>${esc(t)}</h3><p>${esc(d)}</p></div>`).join("")}
     </div>
   </section>
 
   <section class="section wrap" id="skills">
-    <div class="section-head reveal"><div><div class="eyebrow">05 — Toolbox</div><h2 class="h2">What I <em>reach</em> for</h2></div></div>
+    <div class="section-head reveal"><div><div class="eyebrow">06 — Toolbox</div><h2 class="h2">What I <em>reach</em> for</h2></div></div>
     <div class="skills reveal">
       ${SKILLS.map(([h, list]) => `<div class="sk"><h4>${esc(h)}</h4><div class="tags">${list.map((s) => `<span class="chip">${esc(s)}</span>`).join("")}</div></div>`).join("")}
     </div>
@@ -771,7 +849,7 @@ function viewHome() {
   <section class="wrap" id="contact">
     <div class="contact reveal">
       <svg class="contact-art" viewBox="0 0 200 200" aria-hidden="true"><g fill="none" stroke="currentColor" stroke-width=".6">${Array.from({ length: 12 }, (_, k) => `<circle cx="100" cy="100" r="${8 + k * 8}"/>`).join("")}</g></svg>
-      <div class="eyebrow">06 — Contact</div>
+      <div class="eyebrow">07 — Contact</div>
       <h2>Let’s build something <em>reliable.</em></h2>
       <p>I’m looking for senior backend roles where correctness and scale both matter. I can join immediately — email is the fastest way to reach me.</p>
       <div class="cta">
@@ -864,7 +942,7 @@ function view404() {
    ========================================================== */
 const app = $("#app");
 let currentPost = null;
-const SECTIONS = ["work", "experience", "writing", "skills", "contact", "principles"];
+const SECTIONS = ["work", "projects", "experience", "writing", "skills", "contact", "principles"];
 
 function route() {
   const raw = location.hash.replace(/^#/, "") || "/";
@@ -986,6 +1064,7 @@ function commands() {
     { g: "Pages", t: "Home", s: "", ic: ICON.home, run: go("#/") },
     { g: "Pages", t: "Writing", s: `${POSTS.length} articles`, ic: ICON.doc, run: go("#/blog") },
     { g: "Pages", t: "Selected work", s: "section", ic: ICON.hash, run: go("#/work") },
+    { g: "Pages", t: "Projects", s: "section", ic: ICON.hash, run: go("#/projects") },
     { g: "Pages", t: "Experience", s: "section", ic: ICON.hash, run: go("#/experience") },
     { g: "Pages", t: "Toolbox / skills", s: "section", ic: ICON.hash, run: go("#/skills") },
     { g: "Pages", t: "Contact", s: "section", ic: ICON.hash, run: go("#/contact") },

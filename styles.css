@@ -188,6 +188,18 @@ kbd { font: 500 11px/1 var(--mono); padding: 3px 5px; border-radius: 5px; border
 .case h3 { font: 400 32px/1.1 var(--serif); letter-spacing: -.01em; margin: 10px 0 12px; }
 .case p { color: var(--ink-2); margin: 0 0 16px; }
 .case ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 8px; }
+.projects { display: grid; grid-template-columns: repeat(2, 1fr); gap: 16px; }
+.proj {
+  display: flex; flex-direction: column; padding: 28px; border: 1px solid var(--line); border-radius: var(--radius);
+  background: var(--surface); transition: border-color .2s, box-shadow .2s;
+}
+.proj:hover { border-color: var(--line-2); box-shadow: var(--shadow); }
+.proj h3 { font: 400 26px/1.15 var(--serif); letter-spacing: -.01em; margin: 10px 0 10px; }
+.proj p { color: var(--ink-2); margin: 0 0 14px; }
+.proj ul { margin: 0 0 16px; padding: 0 0 0 18px; color: var(--ink-2); display: grid; gap: 6px; font-size: 15px; }
+.proj .tags { margin-top: auto; }
+.proj-links { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 16px; }
+@media (max-width: 760px) { .projects { grid-template-columns: 1fr; } .proj { padding: 22px; } }
 .case li { font-size: 14.5px; color: var(--ink-2); padding-left: 18px; position: relative; }
 .case li::before { content: ""; position: absolute; left: 0; top: .72em; width: 8px; height: 1px; background: var(--accent); }
 .case-side { border-left: 1px dashed var(--line-2); padding-left: 24px; display: flex; flex-direction: column; gap: 18px; }
