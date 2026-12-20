@@ -251,6 +251,25 @@ function md(src) {
    Diagrams (inline SVG, themed by CSS variables)
    ========================================================== */
 const FIGS = {
+  lostupdate: {
+    cap: "Both transactions read 100. Each writes a value computed from that stale read, so the second commit silently replaces the first. The correct result, 120, never exists.",
+    svg: () => {
+      const box = (x, y, w, cls, t) => `<rect class="${cls}" x="${x}" y="${y}" width="${w}" height="34" rx="8"/><text class="d-s" x="${x + w / 2}" y="${y + 22}" text-anchor="middle">${t}</text>`;
+      return `<svg viewBox="0 0 640 250" role="img" aria-label="Lost update: two transactions overwrite each other">
+        <text class="d-t" x="20" y="58">Request A</text>
+        <text class="d-t" x="20" y="148">Request B</text>
+        <line class="d-line" x1="120" y1="52" x2="620" y2="52"/><line class="d-line" x1="120" y1="142" x2="620" y2="142"/>
+        ${box(130, 35, 110, "d-box", "read 100")}
+        ${box(300, 35, 120, "d-box", "100 + 50")}
+        ${box(470, 35, 140, "d-good", "write 150 ✓")}
+        ${box(170, 125, 110, "d-box", "read 100")}
+        ${box(330, 125, 120, "d-box", "100 − 30")}
+        ${box(500, 125, 120, "d-hot", "write 70")}
+        <text class="d-s" x="320" y="208" text-anchor="middle" style="fill:var(--accent)">B commits last: balance = 70. A's +50 is gone. Expected 120.</text>
+        <text class="d-s" x="320" y="232" text-anchor="middle">time →</text>
+      </svg>`;
+    },
+  },
   expand: {
     cap: "Each release keeps the schema compatible with the version before it. The old column only goes away once nothing running, or anything you might roll back to, still uses it.",
     svg: () => {

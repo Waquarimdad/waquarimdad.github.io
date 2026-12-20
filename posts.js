@@ -9,6 +9,169 @@
    ========================================================== */
 window.POSTS = [
 {
+  slug: "optimistic-locking-lost-updates-spring-boot",
+  title: "The lost update: optimistic locking with @Version, and when to lock for real",
+  dek: "Two requests read the same row, both change it, and one change silently disappears. No error, no log line. Here's how lost updates happen in Spring Boot and Postgres, and how to choose between an atomic UPDATE, @Version and SELECT ... FOR UPDATE.",
+  date: "2026-12-21",
+  tags: ["postgres", "spring-boot", "concurrency", "databases"],
+  body: `
+> !tldr A read-modify-write in application code (\`load\`, change, \`save\`) loses updates under concurrency, even inside a transaction, because Postgres's default \`READ COMMITTED\` doesn't stop it. Prefer a single **atomic \`UPDATE\`** when the change fits in SQL. Use **optimistic locking** (\`@Version\`) when conflicts are rare and you can retry or tell the user. Use a **pessimistic lock** (\`SELECT ... FOR UPDATE\`) when conflicts are common and retrying is expensive. For edits made in a UI, carry the version to the client and back.
+
+## A bug that leaves no trace
+
+Two requests update the same wallet at almost the same time:
+
+:::fig lostupdate
+
+Both read a balance of 100. One adds 50, the other subtracts 30. Both save. The final balance is 70 or 150 depending on who commits last, when it should be 120. Nothing failed, nothing was logged, and the database is happy: each \`UPDATE\` was valid on its own.
+
+The code that does this looks perfectly reasonable:
+
+~~~java
+@Transactional
+public void credit(long walletId, BigDecimal amount) {
+    Wallet w = wallets.findById(walletId).orElseThrow();
+    w.setBalance(w.getBalance().add(amount));
+    // Hibernate flushes: UPDATE wallet SET balance = ? WHERE id = ?
+}
+~~~
+
+\`@Transactional\` doesn't help here. Under \`READ COMMITTED\`, the default in Postgres, the second transaction's \`UPDATE\` waits for the first to commit and then simply overwrites the row with the value it calculated from a stale read.
+
+## Option 1: let the database do the arithmetic
+
+If the change can be expressed in SQL, do it in one statement. The row lock taken by the \`UPDATE\` makes it safe, and there's nothing to retry:
+
+~~~java
+@Modifying
+@Query("""
+    update Wallet w
+       set w.balance = w.balance - :amount
+     where w.id = :id and w.balance >= :amount
+    """)
+int debit(@Param("id") long id, @Param("amount") BigDecimal amount);
+~~~
+
+The second update re-reads the committed row before applying itself, so both changes land. The \`balance >= :amount\` condition also enforces the business rule atomically: if it returns \`0\`, there wasn't enough money and you can reject the request.
+
+This is the cheapest and safest fix, and it covers counters, balances, stock levels and status transitions (\`where status = 'PENDING'\`). Two caveats: a bulk JPQL update skips the persistence context, so don't keep using a stale \`Wallet\` entity in the same transaction afterwards, and it doesn't increment a \`@Version\` column unless you do that yourself in the statement.
+
+## Option 2: optimistic locking with @Version
+
+When the logic doesn't fit in one statement, for example when you need to validate in Java or several fields change together, add a version column:
+
+~~~java
+@Entity
+class Wallet {
+    @Id Long id;
+    BigDecimal balance;
+
+    @Version
+    long version;
+}
+~~~
+
+Now Hibernate writes \`UPDATE wallet SET balance = ?, version = version + 1 WHERE id = ? AND version = ?\`. If another transaction changed the row in the meantime, the version no longer matches, zero rows are updated, and Hibernate throws. Spring translates it to \`ObjectOptimisticLockingFailureException\`.
+
+Nothing is locked while you work, so readers and unrelated writers never wait. The cost moves to the loser of a race, who has to **retry or give up**.
+
+### Retrying correctly
+
+A retry has to start a **new transaction** and reload the entity; retrying inside the failed transaction just fails again. Keep the retry outside the transactional method:
+
+~~~java
+@Service
+class WalletService {
+    private final WalletWriter writer;   // a separate bean, so the proxy applies
+
+    @Retryable(retryFor = ObjectOptimisticLockingFailureException.class,
+               maxAttempts = 3, backoff = @Backoff(delay = 20, multiplier = 2, random = true))
+    public void credit(long walletId, BigDecimal amount) {
+        writer.credit(walletId, amount);  // each attempt is a fresh transaction
+    }
+}
+
+@Component
+class WalletWriter {
+    @Transactional
+    public void credit(long walletId, BigDecimal amount) {
+        Wallet w = wallets.findById(walletId).orElseThrow();
+        w.setBalance(w.getBalance().add(amount));
+    }
+}
+~~~
+
+(\`@Retryable\` here is from Spring Retry and needs \`@EnableRetry\`.) Only retry operations that are safe to repeat: if the method also calls a payment provider or publishes a message, a retry repeats that too, and you need [idempotency keys](#/blog/idempotency-keys-pay-once) or an [outbox](#/blog/transactional-outbox-kafka-spring-boot).
+
+## Option 3: pessimistic locking
+
+If the same rows are contended all the time, optimistic locking turns into a storm of retries. Then it's cheaper to queue up on the row:
+
+~~~java
+@Lock(LockModeType.PESSIMISTIC_WRITE)
+@Query("select w from Wallet w where w.id = :id")
+Optional<Wallet> findForUpdate(@Param("id") long id);
+~~~
+
+This issues \`SELECT ... FOR UPDATE\`. The second transaction blocks on the read until the first commits, then reads the fresh value, so the read-modify-write is correct without retries.
+
+Rules that keep it from hurting:
+
+- **Keep the transaction short.** No HTTP calls or slow work while holding the lock; every other request for that row is waiting.
+- **Lock rows in a consistent order.** If a transfer locks wallet A then B, and another locks B then A, Postgres will detect a deadlock and abort one of them. Lock the lower id first.
+- **Bound the wait.** \`SET LOCAL lock_timeout = '2s'\` at the start of the transaction turns an endless queue into a fast error. For job queues, \`FOR UPDATE SKIP LOCKED\` lets workers take different rows instead of waiting.
+
+## Which one?
+
+| Situation | Use |
+|---|---|
+| Change fits in one SQL statement (counters, balances, status moves) | Atomic \`UPDATE ... WHERE\` |
+| Logic in Java, conflicts rare | \`@Version\` and retry |
+| A person edited a form that might be stale | \`@Version\` carried to the client, return a conflict |
+| Hot rows, conflicts common, retries expensive | \`SELECT ... FOR UPDATE\` |
+| Several rows and complex invariants | \`SERIALIZABLE\` isolation with retry, or redesign the write |
+
+## The full-stack version: two browser tabs
+
+Lost updates aren't only a backend race. A user opens an order in two tabs, or two support agents edit the same customer. Each submits a form built from an old read, and the second save wipes the first.
+
+Send the version to the client and require it back:
+
+~~~http
+GET /customers/42
+ETag: "7"
+
+PUT /customers/42
+If-Match: "7"
+~~~
+
+On the server, compare it **explicitly** with the current version before applying the change:
+
+~~~java
+@Transactional
+public Customer update(long id, long expectedVersion, CustomerForm form) {
+    Customer c = customers.findById(id).orElseThrow();
+    if (c.getVersion() != expectedVersion) {
+        throw new StaleEditException(id);   // map to 412 Precondition Failed (If-Match) or 409
+    }
+    c.apply(form);
+    return c;
+}
+~~~
+
+The explicit check matters. If you load the entity and copy the form onto it, \`@Version\` only protects you from changes made *during this request*, not from the minutes the user spent looking at an old screen. In the UI, handle the conflict by showing what changed and letting the user reapply their edit, not by retrying silently.
+
+## Checklist
+
+- Treat every load-change-save as a possible lost update, \`@Transactional\` or not.
+- Push simple changes into one atomic \`UPDATE ... WHERE\`, and check the row count.
+- Add \`@Version\` to entities that are edited concurrently, and retry in a new transaction.
+- Use \`FOR UPDATE\` for hot rows, with short transactions, consistent lock order and a \`lock_timeout\`.
+- Carry the version through your API (\`ETag\` / \`If-Match\`) for anything edited in a UI, and compare it explicitly.
+- Never retry side effects without idempotency.
+`
+},
+{
   slug: "zero-downtime-schema-changes-postgres",
   title: "Changing a Postgres schema without downtime: expand, migrate, contract",
   dek: "A rolling deploy means old and new versions of your app share one database for a while. Here's how to rename columns, add NOT NULL and build indexes in Postgres without locking the table or breaking the pods that haven't updated yet.",

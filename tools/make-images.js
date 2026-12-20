@@ -35,6 +35,12 @@ function motif(slug, x0, y0) {
     d.push("-stroke", PAPER, "-strokewidth", "10"); L(`arc ${x0 + 90},${y0 + 30} ${x0 + 210},${y0 + 170} 180,360`); L(`line ${x0 + 90},${y0 + 100} ${x0 + 90},${y0 + 130}`); L(`line ${x0 + 210},${y0 + 100} ${x0 + 210},${y0 + 130}`);
     d.push("-stroke", "none", "-fill", ACC); L(`roundrectangle ${x0 + 60},${y0 + 130} ${x0 + 240},${y0 + 270} 16,16`);
     d.push("-font", MONO_B, "-pointsize", "34", "-fill", INK, "-annotate", `+${x0 + 112}+${y0 + 213}`, "#34");
+  } else if (slug.startsWith("optimistic-locking")) {
+    // two writers racing for one row: one green tick lands, the other is struck out
+    d.push("-stroke", PAPER, "-strokewidth", "4", "-fill", "none", "-draw", `roundrectangle ${x0 + 150},${y0 + 110} ${x0 + 290},${y0 + 190} 12,12`);
+    d.push("-stroke", OK, "-strokewidth", "5", "-draw", `line ${x0 + 10},${y0 + 70} ${x0 + 140},${y0 + 135}`, "-draw", `line ${x0 + 126},${y0 + 121} ${x0 + 142},${y0 + 136}`, "-draw", `line ${x0 + 122},${y0 + 140} ${x0 + 142},${y0 + 136}`);
+    d.push("-stroke", ACC, "-draw", `line ${x0 + 10},${y0 + 230} ${x0 + 110},${y0 + 180}`, "-draw", `line ${x0 + 50},${y0 + 185} ${x0 + 85},${y0 + 225}`, "-draw", `line ${x0 + 85},${y0 + 185} ${x0 + 50},${y0 + 225}`);
+    d.push("-stroke", "none", "-font", MONO_B, "-pointsize", "30", "-fill", PAPER, "-annotate", `+${x0 + 178}+${y0 + 161}`, "v=8");
   } else if (slug.startsWith("zero-downtime-schema")) {
     // two table columns: old (dim, dashed out) and new (green), with an arrow between
     d.push("-stroke", DIM, "-strokewidth", "4", "-fill", "none", "-draw", `roundrectangle ${x0 + 10},${y0 + 50} ${x0 + 110},${y0 + 250} 10,10`);
